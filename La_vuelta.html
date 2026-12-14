@@ -1,0 +1,439 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>El chicle y el árbol</title>
+<style>
+:root{--bg:#fff;--fg:#222;--gum:#e0338a;--gum-soft:#f09bc6;color-scheme:light;
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,"DejaVu Sans Mono",monospace}
+html,body{height:100%}
+body{background:var(--bg);color:var(--fg);font-family:var(--mono);overflow:hidden;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));box-sizing:border-box}
+#stage{position:relative;height:100%;overflow:hidden;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+#art{margin:0 auto;width:max-content;font-family:var(--mono);line-height:1.15;font-variant-ligatures:none}
+.b1{color:#43342a}.b2{color:#6a5140}.b3{color:#8c6c54}
+.o1{color:#9c4f1c}.o2{color:#c96f24}.o3{color:#e39545}.o4{color:#efb877}
+.l1{color:#244c33}.l2{color:#3a6b3a}.l3{color:#5c8a36}.l4{color:#8aab45}
+.h1{color:#138a1e}.h2{color:#22b52a}.h3{color:#5cc92e}
+.g{color:var(--gum);font-weight:700}.a{color:#6b5a1e}.s{color:var(--gum-soft)}.t{font-weight:700}
+/* de noche */
+:root{background:var(--bg)}
+:root.noche{--bg:#000;--fg:#eee;--gum:#ff5fae;--gum-soft:#a34a78;color-scheme:dark}
+.noche .b1{color:#8f7462}.noche .b2{color:#ab8a72}.noche .b3{color:#c8a488}
+.noche .o1{color:#c4712f}.noche .o2{color:#e08a3a}.noche .o3{color:#f2a956}.noche .o4{color:#ffd092}
+.noche .l1{color:#3f7d55}.noche .l2{color:#559a52}.noche .l3{color:#7db348}.noche .l4{color:#abd062}
+.noche .h1{color:#1f8f2c}.noche .h2{color:#2fbf37}.noche .h3{color:#72dd3c}
+.noche .a{color:#c4ab4e}
+#wrap{position:relative;height:100%}
+#stage.libre{overflow-y:auto;touch-action:pan-y;overscroll-behavior:contain;scrollbar-width:none;cursor:ns-resize}
+#stage.libre::-webkit-scrollbar{display:none}
+#stage:focus{outline:none}
+#gum{position:absolute;width:72px;height:72px;margin:-36px 0 0 -36px;border:0;border-radius:50%;background:transparent;cursor:pointer;-webkit-tap-highlight-color:transparent}
+#gum:focus-visible{outline:2px dashed var(--gum)}
+</style>
+</head>
+<body style="margin:0">
+
+<main id="wrap">
+  <div id="stage" tabindex="-1">
+    <pre id="art"></pre>
+    <button id="gum" type="button" aria-label="Chicle: dar una vuelta"></button>
+  </div>
+</main>
+
+<script>
+(() => {
+// una vuelta por año(si el reloj dice algo raro, 66)
+const TURNS = Math.max(66, new Date().getFullYear() - 1960 || 66);
+const RPT = 4, TOP = TURNS * RPT;   // cada vuelta sube 4 líneas
+const BASE = 49, TRUNK = 4, ORBIT = 7;
+const $ = id => document.getElementById(id);
+const stage = $('stage'), art = $('art'), btn = $('gum');
+let W = BASE, CX = (BASE - 1) / 2;
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const DUR = calm ? 180 : 620;
+
+const CROWN_H = 39, TITLE_H = TOP + CROWN_H + 2;
+const rnd = (x, y) => { const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return n - Math.floor(n); };
+
+let done = 0, prog = 0, start = null, queued = 0, cam = null, libre = false, view = 30, cw = 10, lh = 18;
+
+function measure() {
+  const size = Math.max(9, Math.min(22, stage.clientWidth / (BASE * 0.62)));
+  art.style.fontSize = size + 'px';
+  art.textContent = 'M'.repeat(BASE);
+  cw = art.getBoundingClientRect().width / BASE;
+  // si hay sitio, más columnas
+  W = Math.max(BASE, Math.min(93, Math.floor(stage.clientWidth / cw)));
+  if (W % 2 === 0) W--;
+  CX = (W - 1) / 2;
+  buildCrown();
+  lh = size * 1.15;
+  view = Math.ceil(stage.clientHeight / lh);
+}
+
+const gumPos = p => {
+  const a = p * Math.PI * 2;
+  return { x: CX + Math.round(ORBIT * Math.sin(a)), h: Math.round(p * RPT), front: Math.cos(a) >= -1e-9 };
+};
+
+function put(row, x, text, cls) {
+  for (let i = 0; i < text.length; i++)
+    if (x + i >= 0 && x + i < W) row[x + i] = [text[i], cls];
+}
+const center = (row, text, cls) => put(row, Math.round(CX - (text.length - 1) / 2), text, cls);
+// pinta una palabra suelta dentro de una frase ya centrada
+const tint = (row, text, word, cls) => put(row, Math.round(CX - (text.length - 1) / 2) + text.indexOf(word), word, cls);
+
+// La copa está colocada a ojo. x = desde el centro, y = desde lo alto del tronco
+const PADS = [ // manchas de hojas: x, y, ancho, alto
+  [2,35,8,3.4], [-7,32.5,7,2.8], [11,33,7,3], [-15,31,7,3], [16,29,7,3.2], [-7,27,5.5,2.4],
+  [6,28.5,5,2], [-17,22,6.5,2.8], [-11,24.5,5,2], [17,24.5,6,2.4], [9,22,4,1.8], [-4,20,3.5,1.6],
+  [-13,15.5,5,2], [14,13,5.5,2.2], [-9,6,5,2], [11,5,5,2], [12,-2,3.5,1.6], [-12,-3,3.5,1.5]
+];
+const FORKS = [ // ramas gordas: x, y, grosor
+  [[-2.5,5,4], [-3,10,3], [-6,15,3], [-12,18,3], [-16,20.5,2], [-13,22,2], [-9,23.5,2], [-8,26,2], [-10,29,1], [-15,31,1]],
+  [[2.5,5,4], [5,11,3], [3,16,3], [4,22,3], [7,24,2], [12,25.5,2], [15,27,2], [14,29.5,1], [10,32,1]]
+];
+const TWIGS = [
+  [[4,21],[2,25],[3,28],[0,31],[2,35]], [[-12,18],[-11,16],[-13,15]], [[5,11],[10,11],[14,13]],
+  [[-8,26],[-6,27]], [[3,16],[0,18],[-4,20]], [[-3,7],[-6,6],[-9,6]], [[3,6],[7,4],[11,5]],
+  [[4,-5],[8,-3],[12,-2]], [[-4,-6],[-8,-4],[-12,-3]]
+];
+// las dos largas (en el móvil se encogen)
+const LONG = [
+  [[-4,7,3], [-11,10.6,2], [-16,11,2], [-23,11.5,2], [-28,12.3,1], [-35,13.2,1], [-31,14.6,1], [-36,15.2,1], [-40,17,1]],
+  [[4,9,3], [7,14,2], [12,16.5,2], [17,18,2], [22,20,2], [29,20,1], [32,21,1], [38,21.3,1], [42,22.5,1]]
+];
+const TUFTS = [ [-39,18.3,4.5,1.8], [-33,16.5,3.5,1.4], [-27,14,4,1.6], [41,23.8,4.5,1.8], [33,22.5,3.5,1.5], [24,21.8,4,1.7] ];
+
+const crown = new Map();
+const key = (x, y) => y * 100 + x;
+const set = (x, y, ch, cls) => { if (x >= 0 && x < W && y >= -8) crown.set(key(x, y), [ch, cls]); };
+
+function leaves([px, py, rx, ry]) {
+  for (let y = Math.floor(py - ry); y <= py + ry; y++)
+    for (let x = Math.floor(px - rx); x <= px + rx; x++) {
+      const d = ((x - px) / rx) ** 2 + ((y - py) / ry) ** 2;
+      const r = rnd(x + 25, y + 7);
+      if (d > 1.25 || r < (d > .65 ? .48 : y < py ? .28 : .1)) continue;
+      const tone = Math.max(1, Math.min(4, Math.round(2.4 + (y - py) / ry * 1.3 + (rnd(y, x + 22) - .5) * 2)));
+      set(CX + x, y, '#*"%^&*#'[Math.floor(rnd(x + 22, y + 9) * 8)], 'l' + tone);
+    }
+}
+
+// dibuja una rama: / \ | o _ según la pendiente
+function limb(path, tip = 2) {
+  const cells = [];
+  for (let s = 1; s < path.length; s++) {
+    const [x0, y0, w0 = 1] = path[s - 1], [x1, y1, w1 = 1] = path[s];
+    const dx = x1 - x0, dy = y1 - y0;
+    const flat = Math.abs(dx) > Math.abs(dy) * 1.8, steep = Math.abs(dy) > Math.abs(dx) * 1.6;
+    const steps = Math.max(1, Math.round(flat ? Math.abs(dx) : Math.max(Math.abs(dy), steep ? 0 : Math.abs(dx))));
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      cells.push({ x: x0 + dx * t, y: Math.round(y0 + dy * t), w: Math.round(w0 + (w1 - w0) * t), flat,
+        ch: flat ? (w0 > 1 ? '=' : '~-~_'[(i + s) % 4]) : steep ? '|' : dx * dy > 0 ? '/' : '\\' });
+    }
+  }
+  cells.slice(0, cells.length - tip).forEach(({ x, y, w, ch, flat }, i) => {
+    const mid = Math.round(CX + x);
+    if (flat) {   // casi horizontal
+      set(mid, y, ch, i % 3 ? 'o2' : 'o1');
+    } else {          // en vertical: dos bordes
+      const left = Math.round(CX + x - (w - 1) / 2);
+      for (let k = 0; k < w; k++) {
+        const rim = k === 0 || k === w - 1;
+        set(left + k, y, rim || rnd(k, y) < .2 ? ch : ' ', w === 1 ? 'o2' : k === 0 ? 'o3' : k === w - 1 ? 'o1' : 'o2');
+      }
+    }
+  });
+}
+
+function buildCrown() {
+  crown.clear();
+  const k = Math.min(1, (CX - 1) / 45);
+  const squeeze = x => Math.abs(x) <= 8 ? x : Math.sign(x) * (8 + (Math.abs(x) - 8) * Math.min(1, (CX - 9) / 36));
+  PADS.forEach(leaves);
+  TUFTS.forEach(([x, y, rx, ry]) => leaves([squeeze(x), y, Math.max(2.5, rx * k), ry]));
+  TWIGS.forEach(p => limb(p));
+  for (let y = 0; y <= 5; y++)
+    for (let x = -TRUNK; x <= TRUNK; x++) set(CX + x, y, ...bark(CX + x, TOP + y, TRUNK));
+  LONG.forEach(p => limb(p.map(([x, y, w]) => [squeeze(x), y, w])));
+  FORKS.forEach(p => limb(p));
+}
+
+// corteza rugosa abajo, lisa y naranja arriba
+function bark(x, h, half) {
+  const dx = x - CX, r = rnd(dx + 22, h), q = rnd(h, dx + 22);
+  const t = Math.max(0, Math.min(1, (h / TOP - .35) / .4));
+  const smooth = rnd(dx + 63, h + 13) < t;
+  if (Math.abs(dx) === half) return [!smooth && r < .12 ? '{}'[dx > 0 ? 1 : 0] : '|', smooth ? 'o1' : 'b1'];
+  if (!smooth) {
+    const ch = q < .3 ? '|' : q < .45 ? ';' : q < .57 ? ':' : q < .67 ? '#' : q < .74 ? '(' : q < .81 ? ')' : q < .87 ? '=' : ' ';
+    return [ch, r < .25 ? 'b1' : r < .7 ? 'b2' : 'b3'];
+  }
+  const col = dx < -1 ? 'o4' : dx < 2 ? 'o3' : 'o2';   // la luz viene de la izquierda
+  return [q < .2 ? '|' : q < .25 ? ':' : q < .29 ? '.' : ' ', col];
+}
+
+// ramitas secas
+function stub(row, h) {
+  if (h < TOP * .5 || h >= TOP - 2 || h % 7 !== 3) return;
+  const r = rnd(h, 5), long = rnd(h, 9) > .6;
+  if (r < .5) put(row, CX - TRUNK - (long ? 5 : 3), long ? '`-.__' : '`-.', 'b2');
+  else put(row, CX + TRUNK + 1, long ? '__.-\'' : '.-\'', 'b2');
+}
+
+function scenery(row, h) {
+  if (h >= 0 && h < TOP) {
+    for (let x = CX - TRUNK; x <= CX + TRUNK; x++) row[x] = bark(x, h, TRUNK);
+    stub(row, h);
+    if (h === 0) { put(row, CX - TRUNK - 2, '_/', 'b1'); put(row, CX + TRUNK + 1, '\\_', 'b1'); }
+  }
+  if (h >= TOP - 8) for (let x = 0; x < W; x++) { const c = crown.get(key(x, h - TOP)); if (c) row[x] = c; }
+  // césped
+  if (h === 0) for (let x = 0; x < W; x++)
+    if (Math.abs(x - CX) > TRUNK + 2 && rnd(x, 2) < .55) row[x] = [',\'"vw'[Math.floor(rnd(x, 5) * 5)], 'h' + (1 + Math.floor(rnd(x, 8) * 3))];
+  if (h === -1 || h === -2) for (let x = 0; x < W; x++)
+    if (h === -1 || rnd(x, 4) < .6) row[x] = [(h === -1 ? 'wWvV"w' : '",\'.v"')[Math.floor(rnd(x, h) * 6)], 'h' + (1 + Math.floor(rnd(x, h + 11) * 3))];
+  const q1 = '¿QUÉ HACE UN CHICLE DANDO LA', q2 = 'VUELTA A UN ÁRBOL?';
+  if (h === -4) { center(row, q1, 't'); tint(row, q1, 'CHICLE', 'g'); }
+  if (h === -5) { center(row, q2, 't'); tint(row, q2, 'ÁRBOL', 't a'); }
+  if (h === TITLE_H && done === TURNS) center(row, 'LA VUELTA CHICLISTA', 'g');
+}
+
+function draw(lo = Math.floor(cam), rows = view) {
+  const grid = [];
+  for (let r = 0; r < rows; r++) {
+    const row = Array.from({ length: W }, () => [' ', '']);
+    scenery(row, lo + rows - 1 - r);
+    grid.push(row);
+  }
+  const cell = (x, h) => grid[rows - 1 - (h - lo)];
+  // el chicle que va dejando
+  const from = Math.max(0, (lo - 1) / RPT), to = Math.min(prog, (lo + rows) / RPT);
+  for (let p = from; p < to; p += 1 / 48) {
+    const g = gumPos(p), row = cell(g.x, g.h);
+    if (!row) continue;
+    if (g.front) row[g.x] = ['~', 'g'];
+    else if (Math.abs(g.x - CX) > TRUNK) row[g.x] = ['.', 's'];
+  }
+  const g = gumPos(prog), row = cell(g.x, g.h);
+  if (row && (g.front || Math.abs(g.x - CX) > TRUNK)) put(row, g.x - 1, '(@)', 'g');
+
+  art.innerHTML = grid.map(line => {
+    let out = '', cls = '', buf = '';
+    const flush = () => { if (buf) out += cls ? `<span class="${cls}">${buf}</span>` : buf; buf = ''; };
+    for (const [ch, c] of line) { if (c !== cls) { flush(); cls = c; } buf += ch; }
+    flush(); return out;
+  }).join('\n');
+
+  const left = (stage.clientWidth - cw * W) / 2;
+  btn.style.left = left + (g.x + .5) * cw + 'px';
+  btn.style.top = (rows - 1 - (g.h - lo) + .5) * lh + 'px';
+}
+
+function target() {
+  const visible = stage.clientHeight / lh, rows = view;
+  // que abajo se lea la pregunta entera
+  const floor = -6 - (rows - visible);
+  if (done === TURNS && start === null) return TITLE_H + 3 - rows;
+  return Math.max(floor, prog * RPT - visible * 0.38 - (rows - visible));
+}
+
+// al llegar arriba: árbol entero y scroll libre
+const LOW = -9, HIGH = TITLE_H + 2;
+function liberar(keep) {
+  libre = true;
+  stage.classList.add('libre');
+  draw(LOW, HIGH - LOW + 1);
+  stage.scrollTop = keep || 0;
+  stage.focus({ preventScroll: true });
+}
+
+function ui() {
+  btn.hidden = done === TURNS;
+}
+
+// --- sonido: todo sintetizado, sin archivos ---
+let ac = null, noise;
+const azar = (a, b) => a + Math.random() * (b - a);
+
+function ruido(tipo, freq, q, vol) {
+  const src = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+  src.buffer = noise; src.loop = true;
+  f.type = tipo; f.frequency.value = freq; f.Q.value = q; g.gain.value = vol;
+  src.connect(f).connect(g).connect(ac.destination);
+  src.start(0, azar(0, 3));
+  return { src, f, g };
+}
+
+// sube o baja algo muy despacio, para que el viento no suene plano
+function vaiven(param, hz, cuanto) {
+  const o = ac.createOscillator(), g = ac.createGain();
+  o.frequency.value = hz; g.gain.value = cuanto;
+  o.connect(g).connect(param); o.start();
+}
+
+function nota(t, f0, f1, dur, vol) {
+  const o = ac.createOscillator(), g = ac.createGain();
+  o.frequency.setValueAtTime(f0, t);
+  o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(vol, t + .01);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g).connect(ac.destination);
+  o.start(t); o.stop(t + dur + .02);
+}
+
+function pajaro() {
+  if (ac.state === 'running') {
+    const base = azar(2200, 3800), n = Math.floor(azar(2, 6)), vol = azar(.015, .045);
+    for (let i = 0; i < n; i++)
+      nota(ac.currentTime + i * .13, base * azar(.9, 1.1), base * azar(1.15, 1.5), azar(.06, .11), vol);
+  }
+  setTimeout(pajaro, azar(1500, 6000));
+}
+
+// casi todos los navegadores esperan a un primer toque
+function despertar() {
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return;
+  if (ac) { if (ac.state !== 'running') ac.resume(); return; }
+  ac = new Ctx();
+  ac.resume();
+  noise = ac.createBuffer(1, ac.sampleRate * 4, ac.sampleRate);
+  const d = noise.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+
+  const viento = ruido('lowpass', 420, .5, .07);
+  vaiven(viento.g.gain, .09, .035); vaiven(viento.f.frequency, .06, 160);
+  const hojas = ruido('bandpass', 4200, .7, .012);
+  vaiven(hojas.g.gain, .17, .009);
+  setTimeout(pajaro, 700);
+}
+
+// chicle: un "ñac" pegajoso y un pop, un pelín más agudo cada vuelta
+function chicle() {
+  if (!ac) return;
+  const t = ac.currentTime, sube = 1 + done / TURNS * .6;
+  nota(t, 170 * sube, 90 * sube, .09, .25);
+  nota(t + .08, 260 * sube, 900 * sube, .07, .3);
+  const chas = ruido('bandpass', 1500, 2, .0001);
+  chas.g.gain.setValueAtTime(.18, t + .14);
+  chas.g.gain.exponentialRampToValueAtTime(.0001, t + .19);
+  chas.src.stop(t + .2);
+  estirar(t + .12, DUR / 1000);
+}
+
+// el balanceo mientras se estira: sube, se comba y vuelve
+function estirar(t, dur) {
+  const o = ac.createOscillator(), g = ac.createGain(), tiembla = ac.createOscillator(), cuanto = ac.createGain();
+  const esfuerzo = done / (TURNS - 1), fin = t + dur;
+  const sube = .34 * 2 ** (esfuerzo * 2.3);   // de muy grave a apretado, poco a poco
+  o.type = 'sawtooth';                          // con armónicos, para que el grave se oiga
+  o.frequency.setValueAtTime(190 * sube, t);
+  o.frequency.exponentialRampToValueAtTime(520 * sube, t + dur * .8);   // va tirando...
+  o.frequency.exponentialRampToValueAtTime(420 * sube, fin);
+  tiembla.frequency.value = 8 + esfuerzo * 7; cuanto.gain.value = 10 + esfuerzo * 22;   // cada vez tiembla más
+  tiembla.connect(cuanto).connect(o.frequency);
+  g.gain.setValueAtTime(.0001, t);
+  g.gain.exponentialRampToValueAtTime(.11, t + dur * .6);
+  g.gain.exponentialRampToValueAtTime(.0001, fin);
+  const filtro = ac.createBiquadFilter();
+  filtro.type = 'lowpass'; filtro.frequency.value = 500 + 2200 * esfuerzo;
+  o.connect(filtro).connect(g).connect(ac.destination);
+  o.start(t); tiembla.start(t); o.stop(fin); tiembla.stop(fin);
+
+  const aire = ruido('bandpass', 350, 3, .0001);   // el "fuuum" de la vuelta
+  aire.f.frequency.setValueAtTime(350 * sube, t);
+  aire.f.frequency.exponentialRampToValueAtTime(1500 * sube, t + dur * .55);
+  aire.f.frequency.exponentialRampToValueAtTime(400 * sube, fin);
+  aire.g.gain.setValueAtTime(.0001, t);
+  aire.g.gain.exponentialRampToValueAtTime(.22, t + dur * .5);
+  aire.g.gain.exponentialRampToValueAtTime(.0001, fin);
+  aire.src.stop(fin);
+}
+
+// arpegio final hecho con el mismo pop del chicle, distinto cada vez
+function remate() {
+  if (!ac) return;
+  const uno = lista => lista[Math.floor(Math.random() * lista.length)];
+  const acorde = uno([[0, 4, 7], [0, 4, 7, 11], [0, 4, 7, 9], [0, 2, 4, 7], [0, 5, 7, 10]]);
+  const base = 440 * 2 ** (uno([-7, -5, -2, 0, 2, 3]) / 12);
+  const escalera = [0, 1, 2].flatMap(o => acorde.map(n => n + 12 * o));
+  const orden = uno([
+    l => l,                                                    // hacia arriba
+    l => l.map((_, i) => l[i + (i % 2 ? -1 : 1)] ?? l[i]),     // en zigzag
+    l => [...l.slice(0, 5).reverse(), ...l.slice(1)],          // baja y sube
+    l => l.map(n => [n, Math.random()]).sort((a, b) => a[1] - b[1]).map(p => p[0])   // a lo loco
+  ])(escalera);
+  let t = ac.currentTime + .15;
+  [...orden, 36].forEach(n => {                                // siempre acaba arriba
+    const f = base * 2 ** (n / 12);
+    nota(t, f * .29, f, .11, .3);
+    t += uno([.09, .11, .11, .16]);
+  });
+}
+
+despertar();   // por si cuela al abrir
+['pointerdown', 'pointerup', 'touchend', 'keydown'].forEach(e => document.addEventListener(e, despertar));
+document.addEventListener('visibilitychange', () => {
+  if (ac) document.hidden ? ac.suspend() : ac.resume();
+});
+
+function tap() {
+  if (done === TURNS) return;
+  despertar();
+  if (start === null) { start = performance.now(); chicle(); }
+  else queued = Math.min(queued + 1, TURNS - done - 1);
+}
+
+function frame(now) {
+  if (start !== null) {
+    const t = Math.min(1, Math.max(0, (now - start) / DUR));
+    prog = done + t;
+    if (t === 1) {
+      done++; prog = done; start = null; ui();
+      if (done === TURNS) remate();
+      if (queued > 0 && done < TURNS) { queued--; start = now; chicle(); }
+    }
+  }
+  const goal = target();
+  cam = cam === null || calm ? goal : cam + (goal - cam) * 0.12;
+  if (Math.abs(goal - cam) < .05) cam = goal;
+  if (!libre) {
+    draw();
+    if (done === TURNS && start === null && cam === goal) liberar();
+  }
+  requestAnimationFrame(frame);
+}
+
+// de noche, fondo negro. horas aproximadas de salida y puesta del sol en España, mes a mes
+const SOL = [[8.6,18.2],[8.2,18.8],[7.5,19.6],[7.6,20.8],[7,21.3],[6.8,21.8],[7,21.7],[7.4,21.2],[7.9,20.3],[8.3,19.3],[7.8,18],[8.5,17.9]];
+const ahora = new Date(), hora = ahora.getHours() + ahora.getMinutes() / 60;
+const [amanece, anochece] = SOL[ahora.getMonth()];
+document.documentElement.classList.toggle('noche', hora < amanece || hora >= anochece);
+
+// truco para probarlo: ñ y luego 9
+let ene = 0;
+document.addEventListener('keydown', e => {
+  if (e.key.toLowerCase() === 'ñ') { ene = Date.now(); return; }
+  if (e.key === '9' && Date.now() - ene < 2000) document.documentElement.classList.toggle('noche');
+  ene = 0;
+});
+
+btn.addEventListener('click', tap);
+addEventListener('resize', () => {
+  const at = stage.scrollTop / lh;
+  measure(); cam = null;
+  if (libre) liberar(at * lh);
+});
+measure(); ui();
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
